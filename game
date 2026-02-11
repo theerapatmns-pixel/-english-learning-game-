@@ -1,0 +1,49 @@
+const socket = new WebSocket("ws://localhost:8080");
+let peerConnection;
+const servers = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+let roomId = prompt("Enter Room ID:");
+
+socket.onopen = () => {
+  console.log("Connected to signaling server");
+};
+
+socket.onmessage = async (event) => {
+  const data = JSON.parse(event.data);
+
+  if (data.offer) {
+    peerConnection = new RTCPeerConnection(servers);
+    peerConnection.ontrack = e => document.getElementById("remoteVideo").srcObject = e.streams[0];
+
+    await peerConnection.setRemoteDescription(new RTCSessionDescription(data.offer));
+    const answer = await peerConnection.createAnswer();
+    await peerConnection.setLocalDescription(answer);
+
+    socket.send(JSON.stringify({ answer, room: roomId }));
+  }
+
+  if (data.answer) {
+    await peerConnection.setRemoteDescription(new RTCSessionDescription(data.answer));
+  }
+
+  if (data.candidate) {
+    await peerConnection.addIceCandidate(new RTCIceCandidate(data.candidate));
+  }
+};
+
+async function startCall() {
+  peerConnection = new RTCPeerConnection(servers);
+
+  const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+  document.getElementById("localVideo").srcObject = stream;
+  stream.getTracks().forEach(track => peerConnection.addTrack(track, stream));
+
+  peerConnection.onicecandidate = event => {
+    if (event.candidate) {
+      socket.send(JSON.stringify({ candidate: event.candidate, room: roomId }));
+    }
+  };
+
+  const offer = await peerConnection.createOffer();
+  await peerConnection.setLocalDescription(offer);
+  socket.send(JSON.stringify({ offer, room: roomId }));
+}
